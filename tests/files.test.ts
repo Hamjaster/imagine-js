@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -60,6 +60,52 @@ describe("files.upload", () => {
     } finally {
       await rm(dir, { recursive: true });
     }
+  });
+
+  it("rejects an oversized file path from its size, without reading it", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "imagine-"));
+    const path = join(dir, "huge.mp4");
+    try {
+      // Make a 3 GB file that takes almost no real space on disk, because nothing is written into it.
+      // The old code tried to read all of it and crashed. The new code refuses it by its size alone.
+      const handle = await open(path, "w");
+      await handle.truncate(3 * 1024 ** 3);
+      await handle.close();
+      const { fn } = mockFetch();
+      const error = await client().files.upload(path).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ImagineError);
+      expect((error as Error).message).toMatch(/1 byte to 100 MB; this one is 3221225472 bytes/);
+      expect(fn).not.toHaveBeenCalled();
+    } finally {
+      await rm(dir, { recursive: true });
+    }
+  });
+
+  it("still reads a path that says its size is 0 but has content, as before", { skip: process.platform !== "linux" }, async () => {
+    // On Linux, /proc/self/status says its size is 0, yet reading it gives real bytes.
+    // The early size check must not refuse it, so it uploads just as it did before this change.
+    const { calls } = mockFetch(created, { status: 200 });
+    await client().files.upload("/proc/self/status", { contentType: "text/plain", wait: false });
+    expect((calls[0]!.body as { content_length: number }).content_length).toBeGreaterThan(0);
+  });
+
+  it("still refuses an empty file path with the usual message", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "imagine-"));
+    const path = join(dir, "empty.png");
+    try {
+      await writeFile(path, new Uint8Array());
+      const { fn } = mockFetch();
+      await expect(client().files.upload(path)).rejects.toThrow(/1 byte to 100 MB; this one is 0 bytes/);
+      expect(fn).not.toHaveBeenCalled();
+    } finally {
+      await rm(dir, { recursive: true });
+    }
+  });
+
+  it("does not take an inherited property for a file type", async () => {
+    const { fn } = mockFetch();
+    await expect(client().files.upload("/clips/take.constructor")).rejects.toThrow(/contentType/);
+    expect(fn).not.toHaveBeenCalled();
   });
 
   it("uses a Blob's own type", async () => {
