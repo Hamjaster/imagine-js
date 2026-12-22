@@ -152,6 +152,26 @@ describe("Imagine client", () => {
     await expect(client({ timeoutMs: 20 }).models.cost()).rejects.toThrow(/timed out after 20 ms/);
   });
 
+  it.each([Infinity, 2 ** 31, 2 ** 40])(
+    "does not time out at once when timeoutMs is %s (setTimeout overflows past 2^31 - 1 ms)",
+    async (timeoutMs) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(
+          (_url: unknown, init: RequestInit) =>
+            new Promise<Response>((resolve, reject) => {
+              const timer = setTimeout(() => resolve(new Response(JSON.stringify(ok({ credits: 7 }).body), { status: 200 })), 50);
+              init.signal!.addEventListener("abort", () => {
+                clearTimeout(timer);
+                reject(new Error("aborted"));
+              });
+            }),
+        ),
+      );
+      await expect(client({ timeoutMs }).models.cost()).resolves.toEqual({ credits: 7 });
+    },
+  );
+
   it("treats a body that stalls past the timeout as a timeout: retried for a GET", async () => {
     let calls = 0;
     vi.stubGlobal(

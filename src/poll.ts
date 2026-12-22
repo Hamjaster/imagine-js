@@ -42,6 +42,8 @@ export async function poll<T>(
   }
 }
 
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
 /**
  * An AbortSignal that fires on the caller's signal or after `ms`. Call `done()` once the work ends.
  * (AbortSignal.any and AbortSignal.timeout together would need Node 20.)
@@ -55,10 +57,16 @@ export interface LinkedSignal {
 export function linkSignal(ms: number, signal: AbortSignal | undefined): LinkedSignal {
   const controller = new AbortController();
   const state: LinkedSignal = { signal: controller.signal, timedOut: false, done: () => {} };
-  const timer = setTimeout(() => {
-    state.timedOut = true;
-    controller.abort();
-  }, ms);
+  // setTimeout cannot count past 2^31 - 1 ms (about 24.8 days). Given Infinity or anything larger it
+  // fires after 1 ms instead, so a caller who asked for "no timeout" would see every request fail at
+  // once. Infinity means no timer; a finite value above the limit is capped to it.
+  const timer =
+    ms === Infinity
+      ? undefined
+      : setTimeout(() => {
+          state.timedOut = true;
+          controller.abort();
+        }, Math.min(ms, MAX_TIMER_MS));
   const unfollow = follow(signal, controller);
   state.done = () => {
     clearTimeout(timer);
