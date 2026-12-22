@@ -23,6 +23,21 @@ describe("Imagine client", () => {
     expect(() => new Imagine()).toThrow(/Missing API key/);
   });
 
+  it("rejects a key with a line break without printing it, and trims surrounding whitespace", async () => {
+    let thrown: unknown;
+    try {
+      new Imagine({ apiKey: "secret-key\nsecond-line" });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(String(thrown)).toMatch(/Invalid API key/);
+    expect(String(thrown)).not.toContain("secret-key");
+
+    const { calls } = mockFetch(ok({}));
+    await new Imagine({ apiKey: "\nfile-key\n" }).models.cost();
+    expect(calls[0]!.headers["authorization"]).toBe("Bearer file-key");
+  });
+
   it("reads the key from IMAGINE_API_KEY", async () => {
     vi.stubEnv("IMAGINE_API_KEY", "env-key");
     const { calls } = mockFetch(ok({ credits: 1 }));

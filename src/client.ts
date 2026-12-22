@@ -41,9 +41,13 @@ export class Imagine {
   readonly #appName: string | undefined;
 
   constructor(options: ImagineOptions = {}) {
-    const apiKey = options.apiKey ?? env("IMAGINE_API_KEY");
+    const apiKey = (options.apiKey ?? env("IMAGINE_API_KEY"))?.trim();
     if (!apiKey) {
       throw new ImagineError("Missing API key: pass `apiKey` or set the IMAGINE_API_KEY environment variable.");
+    }
+    // fetch quotes the whole header value in its error, so a key with a line break would end up in logs.
+    if (/[\0\r\n]/.test(apiKey)) {
+      throw new ImagineError("Invalid API key: it contains a line break or NUL character.");
     }
     this.#apiKey = apiKey;
     this.#appName = options.appName;
