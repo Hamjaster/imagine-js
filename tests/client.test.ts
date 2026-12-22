@@ -196,6 +196,32 @@ describe("Imagine client", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  const cutOff = (status = 200) =>
+    new Response(new ReadableStream({ start: (c) => c.error(new TypeError("terminated")) }), { status });
+
+  it("treats a connection dropped mid-body as a network error: retried for a GET", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(cutOff()).mockResolvedValueOnce(new Response(JSON.stringify(ok({ a: 1 }).body)));
+    vi.stubGlobal("fetch", fetch);
+    await expect(client({ maxRetries: 1 }).models.cost()).resolves.toEqual({ a: 1 });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("treats a connection dropped mid-body as a network error: ConnectionError for a POST, not retried", async () => {
+    const fetch = vi.fn(async () => cutOff());
+    vi.stubGlobal("fetch", fetch);
+    const error = await client({ maxRetries: 2 })
+      .image.generate({ model: "m", input: {} }, { wait: false })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ConnectionError);
+    expect((error as Error).message).toMatch(/terminated/);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports an error status by its status when its body is cut off", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => cutOff(401)));
+    await expect(client().models.cost()).rejects.toBeInstanceOf(AuthenticationError);
+  });
+
   it("rethrows the caller's reason when they abort while the body is read", async () => {
     vi.stubGlobal("fetch", vi.fn(async (_url: unknown, init: RequestInit) => stalledResponse(init.signal)));
     const controller = new AbortController();

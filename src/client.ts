@@ -111,23 +111,33 @@ export class Imagine {
         throw error;
       }
 
-      let parsed: unknown;
+      let text = "";
       try {
-        const text = await response.text();
-        parsed = text ? JSON.parse(text) : undefined;
+        text = await response.text();
       } catch (cause) {
         timeout.done();
         if (init.signal?.aborted) throw init.signal.reason;
-        // The timeout can fire while the body is still arriving: that is a timeout, not bad JSON.
-        if (timeout.timedOut) {
+        // The body can time out or be cut off while it is still arriving: that is a network error, not bad JSON.
+        // An error status with a cut-off body is still reported by its status.
+        if (timeout.timedOut || response.ok) {
           if (idempotent && canRetry) {
             await sleep(backoff(attempt), init.signal);
             continue;
           }
-          throw new ConnectionError(`Request timed out after ${this.timeoutMs} ms`, { cause });
+          throw new ConnectionError(
+            timeout.timedOut ? `Request timed out after ${this.timeoutMs} ms` : `Request failed: ${String(cause)}`,
+            { cause },
+          );
         }
-        if (!response.ok) parsed = undefined;
-        else throw new ImagineError(`Invalid JSON in the response to ${method} ${path}`, { status: response.status, cause });
+      }
+      let parsed: unknown;
+      try {
+        parsed = text ? JSON.parse(text) : undefined;
+      } catch (cause) {
+        if (response.ok) {
+          timeout.done();
+          throw new ImagineError(`Invalid JSON in the response to ${method} ${path}`, { status: response.status, cause });
+        }
       }
       timeout.done();
 
