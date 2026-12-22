@@ -196,6 +196,27 @@ describe("Imagine client", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  const droppedResponse = () =>
+    new Response(new ReadableStream({ start: (controller) => controller.error(new TypeError("terminated")) }));
+
+  it("retries a GET whose connection drops while the body is read", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(droppedResponse()).mockResolvedValueOnce(Response.json({ data: { ok: true } }));
+    vi.stubGlobal("fetch", fetch);
+    await expect(client({ maxRetries: 1 }).models.cost()).resolves.toEqual({ ok: true });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("throws ConnectionError, without resending, when a POST's connection drops while the body is read", async () => {
+    const fetch = vi.fn(async () => droppedResponse());
+    vi.stubGlobal("fetch", fetch);
+    const error = await client({ maxRetries: 2 })
+      .image.generate({ model: "m", input: {} }, { wait: false })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ConnectionError);
+    expect((error as Error).message).toMatch(/terminated/);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("rethrows the caller's reason when they abort while the body is read", async () => {
     vi.stubGlobal("fetch", vi.fn(async (_url: unknown, init: RequestInit) => stalledResponse(init.signal)));
     const controller = new AbortController();

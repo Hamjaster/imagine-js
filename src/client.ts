@@ -118,13 +118,17 @@ export class Imagine {
       } catch (cause) {
         timeout.done();
         if (init.signal?.aborted) throw init.signal.reason;
-        // The timeout can fire while the body is still arriving: that is a timeout, not bad JSON.
-        if (timeout.timedOut) {
+        // The timeout can fire, or the connection can drop, while the body is still arriving:
+        // that is a network failure, not bad JSON (which is what JSON.parse's SyntaxError means).
+        if (timeout.timedOut || (response.ok && !(cause instanceof SyntaxError))) {
           if (idempotent && canRetry) {
             await sleep(backoff(attempt), init.signal);
             continue;
           }
-          throw new ConnectionError(`Request timed out after ${this.timeoutMs} ms`, { cause });
+          throw new ConnectionError(
+            timeout.timedOut ? `Request timed out after ${this.timeoutMs} ms` : `Request failed: ${String(cause)}`,
+            { cause },
+          );
         }
         if (!response.ok) parsed = undefined;
         else throw new ImagineError(`Invalid JSON in the response to ${method} ${path}`, { status: response.status, cause });
